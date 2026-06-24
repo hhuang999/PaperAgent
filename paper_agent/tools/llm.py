@@ -17,6 +17,7 @@ from openai import APIConnectionError, APITimeoutError
 from pydantic import BaseModel
 
 from .. import config, utils
+from .metrics import MetricsHandler
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -45,6 +46,10 @@ def get_llm(role: str, max_tokens: int | None = None, timeout: float = 150) -> C
         max_tokens=max_tokens or config.LLM_MAX_TOKENS,
         timeout=timeout,
         max_retries=2,
+        # v2: count every physical LLM completion into the global metrics counter
+        # (budget enforcement + orchestration trace). Harmless for v1/v1.1, which
+        # never read it. See tools/metrics.py.
+        callbacks=[MetricsHandler()],
     )
 
 

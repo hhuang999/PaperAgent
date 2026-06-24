@@ -33,3 +33,4 @@ results/*
 Thumbs.db
 .idea/
 .vscode/
+.codegraph/

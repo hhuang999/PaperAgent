@@ -19,6 +19,15 @@ OUTPUT_DIR: Path = BASE_DIR / "output"                            # generated re
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
+# Load a repo-local .env (gitignored) so the system runs out-of-the-box without
+# requiring the caller to export keys first. No-op if python-dotenv is absent or
+# the file doesn't exist. Keys are still read via os.environ below.
+try:
+    from dotenv import load_dotenv  # type: ignore
+    load_dotenv(BASE_DIR / ".env")
+except Exception:  # noqa: BLE001 — optional convenience, never fatal
+    pass
+
 # --------------------------------------------------------------------------- #
 # LLM (SiliconFlow, OpenAI-compatible)
 # --------------------------------------------------------------------------- #
@@ -46,6 +55,15 @@ ROLE_MODELS: dict[str, str] = {
     "drafter": STRONG_MODEL,      # per-section draft generation (writer stage 1)
     "consistency": STRONG_MODEL,  # cross-section consistency review (writer stage 2)
     "crosscheck": LIGHT_MODEL,    # cross-validation of a hard section's papers
+    # v2.0 roles
+    "orchestrator": STRONG_MODEL,           # complexity analysis + research plan
+    "perspective_discoverer": STRONG_MODEL, # multi-perspective generation
+    "moderator": STRONG_MODEL,              # turn redirection (complex topics only)
+    "outline_generator": STRONG_MODEL,      # mind-map → chapter outline
+    "section_writer": STRONG_MODEL,         # per-chapter drafting (parallel, Send)
+    "integrator": STRONG_MODEL,             # cross-chapter consistency + polish
+    "expert": LIGHT_MODEL,                  # simulated expert utterances (many)
+    "knowledge_organizer": LIGHT_MODEL,     # mind-map insertion/reorganize decisions
 }
 
 # --------------------------------------------------------------------------- #
@@ -120,6 +138,39 @@ PAPERS_PER_SECTION_BY_DIFFICULTY: dict[str, tuple[int, int]] = {
 # chain (~47) exceeds v1.0's shallow single wave; 90 gives ~2× headroom.
 RECURSION_LIMIT: int = int(os.environ.get("PA_RECURSION_LIMIT", "90"))
 
-# Orchestration mode: "v1.1" (adaptive, default) or "v1" (original single-wave,
-# single-writer flow). Flipped at runtime via the CLI --mode flag.
-ORCHESTRATION_MODE: str = os.environ.get("PA_MODE", "v1.1")
+# Orchestration mode: "v2" (perspective-guided conversation + mind map, DEFAULT as
+# of v2.0), "v1.1" (adaptive waves), or "v1" (original single-wave flow). Flipped at
+# runtime via the CLI --mode flag; the module-level APP follows this.
+ORCHESTRATION_MODE: str = os.environ.get("PA_MODE", "v2")
+
+# --------------------------------------------------------------------------- #
+# v2.0 — perspective-guided conversation + mind-map orchestration knobs
+# (STORM / Co-STORM / Anthropic MAS). Additive only: v2 nodes read these instead
+# of the v1/v1.1 knobs above, which are never reassigned.
+# --------------------------------------------------------------------------- #
+V2_ORCHESTRATION: dict = {
+    # Per-complexity budget: conversation rounds + expert count.
+    "simple_max_rounds": 3,
+    "moderate_max_rounds": 6,
+    "complex_max_rounds": 10,
+    "simple_experts": 2,
+    "moderate_experts": 3,
+    "complex_experts": 5,
+    # Saturation / stopping.
+    "saturation_threshold": 0.8,          # novelty-duplicate rate at which research stops
+    "max_evidence_per_query": 5,          # top-k results kept per retrieval
+    "moderator_intervention_after": 3,    # stagnant rounds before Moderator injects a new direction
+    "max_total_api_calls": 200,           # hard budget; research force-stops past this
+    "conversation_timeout_seconds": 600,  # wall-clock guard on the conversation subgraph
+}
+
+# Optional CLI override (``--max-rounds``) that caps conversation turns regardless of
+# the complexity-derived plan. None = use the plan's per-complexity default.
+V2_MAX_ROUNDS_OVERRIDE: int | None = None
+
+# v2 conversation loop is deep: each round ≈ 5 supersteps (speaker→utterance→
+# retrieve→mindmap→saturation), and a complex topic runs up to 10 rounds (≈50) on
+# top of orchestrate/discover/outline/parallel-writers/integrate. 90 (the v1.1
+# limit) would clip it, so v2 compiles with its own higher limit. Does not affect
+# v1/v1.1, which still use RECURSION_LIMIT.
+V2_RECURSION_LIMIT: int = int(os.environ.get("PA_V2_RECURSION_LIMIT", "300"))
