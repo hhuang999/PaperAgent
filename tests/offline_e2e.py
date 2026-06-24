@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import paper_agent.tools.semantic_scholar as s2        # noqa: E402
 import paper_agent.tools.tavily_search as tavily        # noqa: E402
 from paper_agent import config, utils                   # noqa: E402
-from paper_agent.graph.main_graph import APP            # noqa: E402
+from paper_agent.graph.main_graph import APP, build_app # noqa: E402
 
 # --------------------------------------------------------------------------- #
 # Fixture: real papers (LLM reasoning + tool-using agents) in S2 JSON shape.
@@ -170,15 +170,20 @@ def main() -> int:
     utils.set_verbose(True)
 
     print("=" * 70)
-    print("OFFLINE E2E — Tavily retrieval faked, LLM agents + LangGraph LIVE")
+    print("OFFLINE E2E (v1.1) — Tavily retrieval faked, LLM agents + LangGraph LIVE")
     print("=" * 70)
     t0 = time.time()
-    result = APP.invoke({"seed_input": "ReAct Synergizing Reasoning and Acting"}, config={"recursion_limit": 120})
+    result = APP.invoke(
+        {"seed_input": "ReAct Synergizing Reasoning and Acting"},
+        config={"recursion_limit": config.RECURSION_LIMIT},
+    )
     dt = time.time() - t0
 
     report = result.get("final_report", "") or ""
     sections = result.get("completed_sections", []) or []
     outline = result.get("outline", []) or []
+    drafts = result.get("section_drafts", []) or []
+    pool = result.get("shared_paper_pool", []) or []
     topic = result.get("topic", "")
 
     out = os.path.join(str(config.OUTPUT_DIR), f"offline_e2e_{int(time.time())}.md")
@@ -186,15 +191,18 @@ def main() -> int:
         f.write(report if report.strip() else "# (empty)\n")
 
     print("\n" + "=" * 70)
-    print(f"topic      : {topic}")
-    print(f"sections   : {len(outline)} planned, {len(sections)} completed")
+    print(f"topic        : {topic}")
+    print(f"sections     : {len(outline)} planned, {len(sections)} completed")
     for s in sections:
-        print(f"            - {s.title} ({len(s.papers)} papers)")
-    print(f"report len : {len(report)} chars  |  time: {dt:.1f}s")
-    print(f"saved      : {out}")
+        print(f"              - [{s.difficulty}] {s.title} ({len(s.papers)} papers"
+              + (f", cross-checked" if s.cross_check else "") + ")")
+    print(f"shared pool  : {len(pool)} paper-refs accumulated across waves")
+    print(f"drafts       : {len(drafts)} (3-stage writer)")
+    print(f"report len   : {len(report)} chars  |  time: {dt:.1f}s")
+    print(f"saved        : {out}")
     print("=" * 70)
 
-    # --- Assertions ---
+    # --- Assertions (v1.1) ---
     ok = True
     if not outline:
         print("FAIL: Planner produced no outline"); ok = False
@@ -202,10 +210,30 @@ def main() -> int:
         print("FAIL: no sections completed"); ok = False
     if len(report) < 500:
         print("FAIL: report too short"); ok = False
+    if not drafts:
+        print("FAIL: 3-stage writer produced no section drafts"); ok = False
     for marker in ["##", "参考文献"]:
         if marker not in report:
             print(f"WARN: report missing expected marker '{marker}'")
-    print("\nRESULT:", "PASS ✅ (offline; S2 faked)" if ok else "FAIL ❌")
+    print("\nRESULT:", "PASS ✅ (v1.1 offline; Tavily faked)" if ok else "FAIL ❌")
+
+    # --- v1 smoke: the original single-wave/single-writer flow still runs ---
+    print("\n" + "-" * 70)
+    print("V1 SMOKE — original flow (--mode v1)")
+    print("-" * 70)
+    try:
+        r1 = build_app("v1").invoke(
+            {"seed_input": "ReAct Synergizing Reasoning and Acting"},
+            config={"recursion_limit": 120},
+        )
+        rep1 = r1.get("final_report", "") or ""
+        print(f"v1 report len: {len(rep1)} chars  -> {'OK ✅' if len(rep1) > 200 else 'FAIL ❌'}")
+        ok = ok and len(rep1) > 200
+    except Exception as exc:  # noqa: BLE001
+        print(f"v1 smoke FAILED: {exc}")
+        ok = False
+
+    print("\nFINAL:", "ALL PASS ✅" if ok else "FAILURES ❌")
     return 0 if ok else 1
 
 

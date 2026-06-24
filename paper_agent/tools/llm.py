@@ -35,7 +35,7 @@ def invoke_retry(fn, role: str):
 
 
 @lru_cache(maxsize=None)
-def get_llm(role: str, max_tokens: int | None = None, timeout: float = 90) -> ChatOpenAI:
+def get_llm(role: str, max_tokens: int | None = None, timeout: float = 150) -> ChatOpenAI:
     model = config.ROLE_MODELS[role]
     return ChatOpenAI(
         model=model,
@@ -53,10 +53,14 @@ class _StructuredRunner:
 
     A reasoning model can occasionally return only content/reasoning_content and
     no tool call, which would raise OutputParserException. We retry a few times,
-    then fall back to ``schema()`` (all-default instance) or None."""
+    then fall back to ``schema()`` (all-default instance) or None.
 
-    def __init__(self, role: str, schema: Type[T]) -> None:
-        self._bound = get_llm(role).with_structured_output(
+    ``timeout`` defaults high (240s) because structured output on a reasoning model
+    with a large prompt (e.g. the ConsistencyAgent reading all section drafts) can
+    comfortably exceed the 90s client default."""
+
+    def __init__(self, role: str, schema: Type[T], timeout: float = 240) -> None:
+        self._bound = get_llm(role, timeout=timeout).with_structured_output(
             schema, method="function_calling", include_raw=True
         )
         self._schema = schema
@@ -78,5 +82,5 @@ class _StructuredRunner:
             return None
 
 
-def structured_llm(role: str, schema: Type[T]) -> _StructuredRunner:
-    return _StructuredRunner(role, schema)
+def structured_llm(role: str, schema: Type[T], timeout: float = 240) -> _StructuredRunner:
+    return _StructuredRunner(role, schema, timeout=timeout)

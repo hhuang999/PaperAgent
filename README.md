@@ -48,6 +48,78 @@ flowchart TD
 | 多 Agent 协作生成文档 | 多 Agent 协作生成调研报告 | 同一 Orchestrator-Worker 范式 |
 | 文档语料 | 学术论文（Semantic Scholar / Tavily） | 检索对象不同 |
 
+## v1.1 编排升级（自适应编排）
+
+v1.0 的编排是**静态**的：所有章节走相同流程、Critic 固定上限、章节互不通信、Writer 一次性生成。
+v1.1 让**编排层变聪明**——对标 ArchiDocGen 的三个关键设计（SeCoT 按章节类型走不同路径、SectionAgent
+迭代聚焦、PolishAgent 全局一致性审核），迁移到学术调研：
+
+### ① 难度感知路由（Difficulty-Aware Routing）
+Planner 为每个章节标注 `difficulty ∈ {simple, medium, hard}` 与 `section_type`，不同难度走不同深度的子路径：
+
+- **simple**（研究背景/定义）：Retriever → Reader 轻量提取（仅 contribution，跳过额外联网）→ 直接 Finalize，**不走 Critic**。
+- **medium**：Retriever → Reader → Critic（最多 1 轮补充）→ Finalize。
+- **hard**（方法对比/研究空白）：Retriever(top-10) → Reader → Critic（最多 3 轮）→ **CrossChecker**（交叉验证）→ Finalize。
+
+> 把 ~40% 的 simple 章节做得快而省，把资源集中到 hard 章节。
+
+### ② 动态迭代深度（Adaptive Iteration）
+Critic 不再固定「最多 2 轮」，而是输出 **覆盖度分数 0.0–1.0**：覆盖度 ≥ 0.8 立即 PASS（早停），否则按难度的轮次预算（simple 0 / medium 1 / hard 3）决定是否继续补充检索。简单章节快速通过，复杂章节深入挖掘。
+
+### ③ 跨章节知识共享（Cross-Section Sharing）
+新增 `shared_paper_pool`，章节按难度**分波执行**（simple → medium → hard）。后启动的波次能复用已完成章节检索到的论文：减少重复检索（省 Tavily 配额），并让 hard 章节利用 simple 章节的「侦察成果」。每个 Worker 收到的是共享池的**只读快照**。
+
+### ④ Writer 三阶段生成（Draft → Consistency → Polish）
+对标 ArchiDocGen 的 Outline→Content→Polish：
+- **Stage 1 Draft**：每个章节并行生成草稿（单次 prompt 更短，告别超时）。
+- **Stage 2 Consistency**：一个 **ConsistencyAgent** 审查所有草稿间的一致性（矛盾描述 / 同文不同述 / 引用编号），输出修正建议——PolishAgent 的直接对标。
+- **Stage 3 Polish**：应用修正，添加概述 / 方法对比表 / 时间线 / 研究空白 / **全局去重编号**的参考文献。
+
+### 新增 Agent
+
+| Agent | 模型 | 触发时机 | 职责 |
+|---|---|---|---|
+| **CrossChecker**（新） | V4-Flash | hard 章节 Critic PASS 之后 | 交叉验证论文，标注分歧/共识/开放问题 |
+| **ConsistencyAgent**（新） | V4-Pro | Writer Stage 2 | 审查所有章节草稿的跨章节一致性 |
+
+### v1.1 架构
+
+```mermaid
+flowchart TD
+    S([START]) --> BOOT["Bootstrap 解析种子"]
+    BOOT --> PLAN["📋 Planner<br/>大纲 + 难度/类型标注"]
+    PLAN --> W1{{"Wave 1: simple<br/>Send 并行"}}
+    W1 --> POOL1["shared_paper_pool 更新"]
+    POOL1 --> W2{{"Wave 2: medium<br/>Send 并行（带共享池）"}}
+    W2 --> POOL2["shared_paper_pool 更新"]
+    POOL2 --> W3{{"Wave 3: hard<br/>Send 并行（带共享池）"}}
+    W3 --> SORT["🗂️ sort_sections<br/>全局去重编号 [n]"]
+    SORT --> DRAFT{{"Stage 1: Draft<br/>各章节并行"}}
+    DRAFT --> CONSIST["Stage 2: ConsistencyAgent"]
+    CONSIST --> POLISH["Stage 3: Polish + 组装"]
+    POLISH --> E([END])
+
+    subgraph "Section Worker（按难度路由）"
+        direction TB
+        ENTRY["route_by_difficulty"] -->|simple| SP["Retriever→Reader(轻)→Finalize"]
+        ENTRY -->|medium| MP["Retriever→Reader→Critic(≤1, 覆盖度驱动)→Finalize"]
+        ENTRY -->|hard| HP["Retriever(top10)→Reader→Critic(≤3)→CrossChecker→Finalize"]
+    end
+```
+
+### v1.0 vs v1.1 对比
+
+| 维度 | v1.0 | v1.1 |
+|---|---|---|
+| 章节流程 | 全部相同 | 按难度走 simple/medium/hard 三条路径 |
+| Critic 迭代 | 固定最多 2 轮 | 覆盖度分数驱动 + 难度感知上限（0/1/3） |
+| 章节通信 | 完全独立并行 | 分波执行 + 共享论文池（省检索） |
+| Writer | 单次大 prompt 生成整篇 | Draft（并行）→ Consistency → Polish |
+| 引用编号 | 按章节局部 | 全局去重编号 |
+| 一致性审核 | 无 | ConsistencyAgent（对标 PolishAgent） |
+
+**向后兼容**：`--mode v1` 走原始单波单 Writer 流程（默认 `v1.1`）。
+
 ## Agent 设计决策
 
 - **Planner**（`V4-Pro`）：分析种子标题/摘要/参考文献，生成 5–7 个章节，每章带 2–3 条面向 Semantic Scholar 的检索 query。用 function-calling 结构化输出保证 schema。
@@ -89,7 +161,7 @@ python -m paper_agent.main --seed "2210.03629" --output out.md --verbose
 python -m paper_agent.demo
 ```
 
-参数：`--seed`（标题 / Semantic Scholar ID / arXiv 链接或 ID）、`--output`、`--verbose`、`--no-cache`。
+参数：`--seed`（标题 / Semantic Scholar ID / arXiv 链接或 ID）、`--output`、`--verbose`、`--no-cache`、`--mode v1.1|v1`（编排模式，默认 `v1.1` 自适应；`v1` 走原始单波单 Writer 流程）。
 
 报告默认写到 `output/`；所有外部 API 调用缓存到 `data/cache/`（离线可复现）。
 
@@ -149,18 +221,19 @@ without the deliberative reasoning that decides when and why to invoke a tool. R
 
 - 接入论文全文（PDF 解析，如 Mineru）提升 Reader 精度
 - 引用图谱可视化（references/citations 构建网络）
-- Writer 按章节并行生成后合并，降低单次 prompt 长度
+- ~~Writer 按章节并行生成后合并~~（v1.1 已实现：Draft→Consistency→Polish 三阶段）
+- 自适应分波策略可学习化（按检索结果动态决定波次划分，而非固定难度）
 - 支持「强推理 vs 轻量」模型可配置切换（已预留 `config.ROLE_MODELS`）
 
 ## 项目结构
 
 ```
 paper_agent/
-├── agents/        # planner / retriever / reader / critic / writer
-├── graph/         # state.py · main_graph.py · section_subgraph.py
+├── agents/        # planner / retriever / reader / critic / writer / crosscheck / consistency
+├── graph/         # state · main_graph(v1+v1.1+build_app) · section_subgraph(v1) · section_subgraph_v11 · writer_pipeline
 ├── tools/         # semantic_scholar · tavily_search · cache · llm
-├── config.py      # 所有配置（key、模型、路径、限流参数）
-├── main.py        # CLI 入口
+├── config.py      # 所有配置（key、模型、路径、限流、v1.1 编排旋钮）
+├── main.py        # CLI 入口（--mode v1.1|v1）
 └── demo.py        # Rich 交互式演示
-tests/offline_e2e.py   # 离线端到端测试（S2 用 fixture，LLM/图真实运行）
+tests/offline_e2e.py   # 离线端到端测试（Tavily 用 fixture，LLM/图真实运行；含 v1 烟雾测试）
 ```

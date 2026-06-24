@@ -26,8 +26,19 @@ _SYSTEM = (
     "works, evaluation & datasets, research trends over time, and open problems / gaps. "
     "Adapt the sections to the SEED's specific area. For each section write a crisp "
     "description of what it should cover, and 2-3 concrete search queries that would "
-    "retrieve relevant papers from Semantic Scholar (use precise technical terms, "
-    "avoid overly generic single words)."
+    "retrieve relevant papers (use precise technical terms, avoid overly generic "
+    "single words).\n\n"
+    "For EACH section also assign:\n"
+    "- section_type ∈ {background, methods, comparison, trends, gaps, other}: what "
+    "  role the section plays in the survey.\n"
+    "- difficulty ∈ {simple, medium, hard} — how hard it is to survey well:\n"
+    "    • simple: factual background, definitions, well-established content; needs "
+    "      only light retrieval and no deep comparison.\n"
+    "    • medium: requires surveying several papers and synthesizing their approaches.\n"
+    "    • hard: requires deep cross-paper comparison, surfacing subtle differences, "
+    "      contradictions, or research gaps across many papers.\n"
+    "Aim for a spread: typically 1-2 simple, 2-3 medium, and 1-2 hard sections. The "
+    "section_type and difficulty should agree (e.g. 'comparison'/'gaps' tend to be hard)."
 )
 
 
@@ -53,5 +64,14 @@ def plan(state: MainState) -> dict:
         fallback = [SectionOutline(title="Overview", description=seed.title, search_queries=[seed.title])]
         return {"topic": seed.title, "outline": fallback}
     sections = list(result.sections)[: config.NUM_SECTIONS_MAX]
-    utils.emit("📋", "Planner", f"生成了 {len(sections)} 个章节的调研大纲（主题：{result.topic}）...")
+    # Normalise difficulty to the allowed enum (LLMs occasionally emit synonyms).
+    for s in sections:
+        d = (s.difficulty or "medium").lower()
+        s.difficulty = d if d in ("simple", "medium", "hard") else "medium"
+    dist = {d: sum(1 for s in sections if s.difficulty == d) for d in ("simple", "medium", "hard")}
+    utils.emit(
+        "📋", "Planner",
+        f"生成了 {len(sections)} 个章节的大纲（主题：{result.topic}）"
+        f"｜难度分布 simple/medium/hard = {dist['simple']}/{dist['medium']}/{dist['hard']}",
+    )
     return {"topic": result.topic, "outline": sections}

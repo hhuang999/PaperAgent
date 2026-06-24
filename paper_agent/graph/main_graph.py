@@ -13,12 +13,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from .. import config, utils
+from ..agents.consistency import check_consistency
 from ..agents.planner import plan
 from ..agents.writer import write
-from ..graph.state import MainState, PaperInfo
+from ..graph.section_subgraph import build_section_subgraph
+from ..graph.section_subgraph_v11 import build_section_subgraph_v11
+from ..graph.state import MainState, PaperInfo, SectionOutline
+from ..graph.writer_pipeline import build_draft_subgraph, fan_out_drafts, polish, sort_sections
 from ..tools import semantic_scholar as s2
 from ..tools import tavily_search
-from .section_subgraph import build_section_subgraph
 
 _CONTEXT_TITLES = 15
 
@@ -82,7 +85,8 @@ def fan_out_sections(state: MainState) -> list[Send]:
     ]
 
 
-def build_graph():
+def build_graph_v1():
+    """v1.0 flow — single wave, single Writer. Used by ``--mode v1``."""
     g = StateGraph(MainState)
     g.add_node("bootstrap", bootstrap)
     g.add_node("planner", plan)
@@ -97,11 +101,115 @@ def build_graph():
     return g.compile()
 
 
+# --------------------------------------------------------------------------- #
+# v1.1 — wave execution + 3-stage writer
+# --------------------------------------------------------------------------- #
+def _sections_of(outline: list[SectionOutline], difficulty: str) -> list[SectionOutline]:
+    return [s for s in (outline or []) if s.difficulty == difficulty]
+
+
+def _worker_payload(state: MainState, section: SectionOutline) -> dict:
+    """Build a v1.1 section-worker Send payload.
+
+    ``adaptive`` gates difficulty tuning in retrieve/read; ``shared_context`` is a
+    read-only snapshot of the cross-section pool accumulated by earlier waves. These
+    keys live only in ``SectionWorkerState`` (never written back to MainState)."""
+    return {
+        "section_outline": section,
+        "adaptive": True,
+        "shared_context": list(state.get("shared_paper_pool", []) or []),
+        "revision_count": 0,
+    }
+
+
+def wave_simple(_: MainState) -> dict:
+    return {"wave_index": 1}
+
+
+def wave_medium(_: MainState) -> dict:
+    return {"wave_index": 2}
+
+
+def wave_hard(_: MainState) -> dict:
+    return {"wave_index": 3}
+
+
+def route_wave_simple(state: MainState):
+    secs = _sections_of(state.get("outline", []), "simple")
+    if secs:
+        return [Send("section_worker", _worker_payload(state, s)) for s in secs]
+    return ["wave_medium"]   # empty wave → skip to next
+
+
+def route_wave_medium(state: MainState):
+    secs = _sections_of(state.get("outline", []), "medium")
+    if secs:
+        return [Send("section_worker", _worker_payload(state, s)) for s in secs]
+    return ["wave_hard"]
+
+
+def route_wave_hard(state: MainState):
+    secs = _sections_of(state.get("outline", []), "hard")
+    if secs:
+        return [Send("section_worker", _worker_payload(state, s)) for s in secs]
+    return ["sort_sections"]
+
+
+def route_next(state: MainState) -> str:
+    """After a wave's parallel workers join, advance to the next wave (or the
+    writer). Fires once per wave (proven barrier semantics)."""
+    idx = state.get("wave_index", 0)
+    return {1: "wave_medium", 2: "wave_hard"}.get(idx, "sort_sections")
+
+
+def build_graph_v11():
+    """v1.1 flow — 3 difficulty waves (shared pool) + adaptive sections + 3-stage
+    Writer. Used by ``--mode v1.1`` (default)."""
+    g = StateGraph(MainState)
+    g.add_node("bootstrap", bootstrap)
+    g.add_node("planner", plan)
+    g.add_node("wave_simple", wave_simple)
+    g.add_node("wave_medium", wave_medium)
+    g.add_node("wave_hard", wave_hard)
+    g.add_node("section_worker", build_section_subgraph_v11())
+    g.add_node("sort_sections", sort_sections)
+    g.add_node("draft_worker", build_draft_subgraph())
+    g.add_node("consistency_check", check_consistency)
+    g.add_node("polish", polish)
+
+    g.add_edge(START, "bootstrap")
+    g.add_edge("bootstrap", "planner")
+    g.add_edge("planner", "wave_simple")
+    # Each wave fans out its sections (or skips to the next wave if empty).
+    g.add_conditional_edges("wave_simple", route_wave_simple, ["section_worker", "wave_medium"])
+    g.add_conditional_edges("wave_medium", route_wave_medium, ["section_worker", "wave_hard"])
+    g.add_conditional_edges("wave_hard", route_wave_hard, ["section_worker", "sort_sections"])
+    # Barrier after each wave → advance.
+    g.add_conditional_edges("section_worker", route_next, ["wave_medium", "wave_hard", "sort_sections"])
+    # 3-stage writer.
+    g.add_conditional_edges("sort_sections", fan_out_drafts, ["draft_worker", "consistency_check"])
+    g.add_edge("draft_worker", "consistency_check")
+    g.add_edge("consistency_check", "polish")
+    g.add_edge("polish", END)
+    return g.compile()
+
+
+def build_app(mode: str = "v1.1"):
+    """Select the orchestration graph by mode (``v1`` original | ``v1.1`` adaptive)."""
+    mode = (mode or "v1.1").strip().lower()
+    if mode in ("v1", "1", "1.0"):
+        return build_graph_v1()
+    return build_graph_v11()
+
+
 # Shared compiled instance (graph objects are reusable / thread-safe to invoke).
-APP = build_graph()
+APP = build_app(config.ORCHESTRATION_MODE)
 
 
-def run(seed_input: str) -> str:
-    """Run the full pipeline and return the final Markdown report."""
-    result = APP.invoke({"seed_input": seed_input}, config={"recursion_limit": 60})
+def run(seed_input: str, mode: str = "v1.1") -> str:
+    """Run the pipeline (in the given mode) and return the final Markdown report."""
+    app = build_app(mode)
+    result = app.invoke(
+        {"seed_input": seed_input}, config={"recursion_limit": config.RECURSION_LIMIT}
+    )
     return result.get("final_report", "")

@@ -39,6 +39,12 @@ _SYSTEM = (
     "set that field to null rather than guessing. Return exactly one entry per provided id."
 )
 
+_SYSTEM_LIGHT = (
+    "You skim paper abstracts for a brief background section. For each paper extract ONLY "
+    "the main contribution (one crisp sentence) and set problem/method/limitation to null. "
+    "Return exactly one entry per provided id."
+)
+
 
 def _norm(pid: str) -> str:
     """Canonical id for robust LLM-echoed-id matching."""
@@ -58,19 +64,27 @@ def _tavily_hint(p: PaperInfo) -> str | None:
     return None
 
 
-def _extract_batch(papers: list[PaperInfo], texts: dict[str, str]) -> dict[str, ReaderExtraction]:
+def _extract_batch(
+    papers: list[PaperInfo], texts: dict[str, str], light: bool = False
+) -> dict[str, ReaderExtraction]:
     if not papers:
         return {}
     catalog = "\n\n".join(
         f"[{p.paper_id}] {p.title}\nAbstract: {texts.get(p.paper_id) or '(none)'}"
         for p in papers
     )
-    prompt = (
-        "Extract structured info for EACH paper below (use the bracketed id verbatim). "
-        f"Return one ReaderExtraction per paper id.\n\n{catalog}"
-    )
+    if light:
+        prompt = (
+            "For EACH paper give ONLY a one-sentence contribution; set "
+            f"problem/method/limitation to null.\n\n{catalog}"
+        )
+    else:
+        prompt = (
+            "Extract structured info for EACH paper below (use the bracketed id verbatim). "
+            f"Return one ReaderExtraction per paper id.\n\n{catalog}"
+        )
     batch = structured_llm("reader", ReaderBatch).invoke(
-        [("system", _SYSTEM), ("human", prompt)]
+        [("system", _SYSTEM_LIGHT if light else _SYSTEM), ("human", prompt)]
     )
     if not batch or not batch.extractions:
         return {}
@@ -83,7 +97,13 @@ def _extract_batch(papers: list[PaperInfo], texts: dict[str, str]) -> dict[str, 
 
 def read(state: SectionWorkerState) -> dict:
     papers: list[PaperInfo] = state.get("papers", []) or []
-    section_title = state["section_outline"].title
+    section = state["section_outline"]
+    section_title = section.title
+
+    # v1.1 light mode (gated): simple sections extract contribution-only and skip
+    # the extra web lookups for bare titles (fewer Tavily calls, cheaper model use).
+    adaptive = bool(state.get("adaptive"))
+    light = adaptive and section.difficulty == "simple"
 
     # Build a LOCAL extraction-text map. Real abstracts are authoritative; bare
     # titles may borrow a low-confidence Tavily hint. Never mutate p.abstract.
@@ -91,7 +111,7 @@ def read(state: SectionWorkerState) -> dict:
     for p in papers:
         if p.has_abstract:
             texts[p.paper_id] = p.abstract
-        else:
+        elif not light:
             hint = _tavily_hint(p)
             if hint:
                 texts[p.paper_id] = hint
@@ -101,7 +121,7 @@ def read(state: SectionWorkerState) -> dict:
     done = 0
     for i in range(0, len(extractable), CHUNK):
         chunk = extractable[i : i + CHUNK]
-        by_id.update(_extract_batch(chunk, texts))
+        by_id.update(_extract_batch(chunk, texts, light=light))
         done += len(chunk)
         utils.debug("📖", "Reader", f"[{section_title}] extracted {done}/{len(extractable)}")
 
@@ -111,6 +131,7 @@ def read(state: SectionWorkerState) -> dict:
             p.problem, p.method = ext.problem, ext.method
             p.contribution, p.limitation = ext.contribution, ext.limitation
 
-    n_ext = sum(1 for p in papers if p.method)
-    utils.emit("📖", "Reader", f"章节“{section_title}”：已提取 {n_ext}/{len(papers)} 篇论文的结构化信息")
+    n_ext = sum(1 for p in papers if p.method or (light and p.contribution))
+    mode = "（轻量·仅贡献）" if light else ""
+    utils.emit("📖", "Reader", f"章节“{section_title}”：已提取 {n_ext}/{len(papers)} 篇论文的结构化信息{mode}")
     return {"papers": papers}

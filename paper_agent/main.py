@@ -20,7 +20,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from paper_agent import config, utils
-from paper_agent.graph.main_graph import APP
+from paper_agent.graph.main_graph import build_app
 
 
 def _plain_sink(emoji: str, agent: str, msg: str) -> None:
@@ -39,6 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--seed", required=True, help="Seed paper: title, Semantic Scholar id, or arXiv id/link")
     p.add_argument("--output", "-o", default=None, help="Output .md path (default: output/<slug>_<ts>.md)")
+    p.add_argument("--mode", default=config.ORCHESTRATION_MODE, choices=["v1", "v1.1"],
+                   help="Orchestration mode: v1.1 (adaptive, default) or v1 (original single-wave flow)")
     p.add_argument("--verbose", action="store_true", help="Show per-query detail logs")
     p.add_argument("--no-cache", action="store_true", help="Disable the disk API cache (re-fetch everything)")
     args = p.parse_args(argv)
@@ -48,9 +50,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_cache:
         config.USE_CACHE = False
 
-    print(f"🌱 种子论文：{args.seed}")
+    print(f"🌱 种子论文：{args.seed}（编排模式：{args.mode}）")
+    app = build_app(args.mode)
     t0 = time.time()
-    result = APP.invoke({"seed_input": args.seed}, config={"recursion_limit": 120})
+    result = app.invoke({"seed_input": args.seed}, config={"recursion_limit": config.RECURSION_LIMIT})
     dt = time.time() - t0
 
     report = result.get("final_report", "") or ""

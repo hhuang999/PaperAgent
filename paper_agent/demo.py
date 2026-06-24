@@ -22,7 +22,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 
 from paper_agent import config, utils
-from paper_agent.graph.main_graph import APP
+from paper_agent.graph.main_graph import build_app
 
 console = Console()
 
@@ -54,12 +54,17 @@ def main() -> int:
     if not seed:
         console.print("[red]未输入种子论文，退出。[/]")
         return 1
+    mode = console.input(
+        f"[bold yellow]编排模式 v1.1 / v1（回车默认 {config.ORCHESTRATION_MODE}）👉 [/]"
+    ).strip().lower() or config.ORCHESTRATION_MODE
 
     utils.set_sink(_make_sink())
     utils.set_verbose(True)
 
+    console.rule(f"[bold cyan]编排模式：{mode}[/]")
     t0 = time.time()
-    result = APP.invoke({"seed_input": seed}, config={"recursion_limit": 120})
+    app = build_app(mode)
+    result = app.invoke({"seed_input": seed}, config={"recursion_limit": config.RECURSION_LIMIT})
     dt = time.time() - t0
     report = result.get("final_report", "") or ""
 

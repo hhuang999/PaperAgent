@@ -46,6 +46,10 @@ ROLE_MODELS: dict[str, str] = {
     "writer": STRONG_MODEL,
     "critic": STRONG_MODEL,
     "reader": LIGHT_MODEL,
+    # v1.1 roles
+    "drafter": STRONG_MODEL,      # per-section draft generation (writer stage 1)
+    "consistency": STRONG_MODEL,  # cross-section consistency review (writer stage 2)
+    "crosscheck": LIGHT_MODEL,    # cross-validation of a hard section's papers
 }
 
 # --------------------------------------------------------------------------- #
@@ -95,3 +99,34 @@ CRITIC_MAX_ROUNDS: int = 2        # supplementary retrieve rounds before forced 
 
 # Global cache switch (CLI --no-cache flips this at runtime).
 USE_CACHE: bool = True
+
+# --------------------------------------------------------------------------- #
+# v1.1 — adaptive orchestration knobs
+# --------------------------------------------------------------------------- #
+# Execution order of difficulty waves (simple fills the shared pool first so
+# medium/hard can reuse its findings). Empty waves are skipped at routing time.
+WAVE_ORDER: tuple[str, ...] = ("simple", "medium", "hard")
+
+# Max supplementary Critic rounds per difficulty (adaptive iteration depth).
+DIFFICULTY_MAX_ITER: dict[str, int] = {"simple": 0, "medium": 1, "hard": 3}
+
+# A section whose Critic coverage_score >= this passes immediately, even before
+# its difficulty's round budget is spent (early-exit when coverage is good).
+COVERAGE_THRESHOLD: float = 0.8
+
+# Per-difficulty retrieval depth: (queries→) top-k per query, and (min,max) kept.
+SEARCH_LIMIT_BY_DIFFICULTY: dict[str, int] = {"simple": 5, "medium": 5, "hard": 10}
+PAPERS_PER_SECTION_BY_DIFFICULTY: dict[str, tuple[int, int]] = {
+    "simple": (3, 5),
+    "medium": (5, 8),
+    "hard": (8, 12),
+}
+
+# LangGraph recursion limit. v1.1 serializes 3 waves (each with a deep
+# retrieve→Read→Critic loop) plus a 3-stage writer, so the worst-case superstep
+# chain (~47) exceeds v1.0's shallow single wave; 90 gives ~2× headroom.
+RECURSION_LIMIT: int = int(os.environ.get("PA_RECURSION_LIMIT", "90"))
+
+# Orchestration mode: "v1.1" (adaptive, default) or "v1" (original single-wave,
+# single-writer flow). Flipped at runtime via the CLI --mode flag.
+ORCHESTRATION_MODE: str = os.environ.get("PA_MODE", "v1.1")
