@@ -23,13 +23,9 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 # LLM (SiliconFlow, OpenAI-compatible)
 # --------------------------------------------------------------------------- #
 SILICONFLOW_BASE_URL: str = "https://api.siliconflow.cn/v1"
-# ⚠️ SECURITY: a key is embedded here ONLY so the project runs out-of-the-box as
-# requested. For any shared/public deployment, ROTATE this key and supply it via
-# the SILICONFLOW_API_KEY env var instead (do not commit real secrets).
-SILICONFLOW_API_KEY: str = os.environ.get(
-    "SILICONFLOW_API_KEY",
-    "***REMOVED***",
-)
+# API keys are read from the environment ONLY — never hard-code real secrets in
+# the repo. Get a key at https://siliconflow.cn and export SILICONFLOW_API_KEY.
+SILICONFLOW_API_KEY: str = os.environ.get("SILICONFLOW_API_KEY", "")
 
 # Strong reasoning model: Planner / Writer / Critic.
 STRONG_MODEL: str = os.environ.get("PA_STRONG_MODEL", "deepseek-ai/DeepSeek-V4-Pro")
@@ -80,10 +76,7 @@ S2_DETAIL_FIELDS: str = S2_SEARCH_FIELDS + ",references,citations"
 #  source for both seed resolution and per-section paper search. S2 is used only
 #  opportunistically when an S2 key is configured.)
 # --------------------------------------------------------------------------- #
-TAVILY_API_KEY: str = os.environ.get(
-    "TAVILY_API_KEY",
-    "***REMOVED***",
-)
+TAVILY_API_KEY: str = os.environ.get("TAVILY_API_KEY", "")
 # Hard cap on REAL Tavily calls per run (monthly plan quota is 1000). A typical
 # run is bootstrap(1) + ~7 sections × 3 queries × 1–2 rounds ≈ 50–90 calls.
 TAVILY_MAX_CALLS: int = 200

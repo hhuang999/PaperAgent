@@ -6,15 +6,27 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Secrets / env
+# Secrets / API keys / env — NEVER commit these
 .env
-.env.local
+.env.*
+*.pem
+*.key
+secrets.*
+credentials*
 
-# Generated outputs (keep dirs, ignore contents)
-output/*
-!output/.gitkeep
+# Cached API responses / large data files (keep the dir, ignore contents)
 data/cache/*
 !data/cache/.gitkeep
+data/*.json
+
+# Generated reports / large outputs (keep the dir, ignore contents)
+output/*
+!output/.gitkeep
+
+# Optional results dir — ignore large artifacts, keep small summaries
+results/*
+!results/tables.md
+!results/metrics.csv
 
 # OS / editor
 .DS_Store
