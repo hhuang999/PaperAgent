@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets / env
+.env
+.env.local
+
+# Generated outputs (keep dirs, ignore contents)
+output/*
+!output/.gitkeep
+data/cache/*
+!data/cache/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
