@@ -6,6 +6,15 @@ Given a research topic, PaperAgent produces a cited Markdown literature survey. 
 
 > A personal project / research prototype, not a production tool. Retrieval is web-search-based (Tavily), so depth is bounded by abstracts and snippets. LLM via SiliconFlow (OpenAI-compatible DeepSeek models).
 
+## Repository branches
+
+| Branch | Content | Notes |
+|---|---|---|
+| **`main`** (default) | **v2.0** — perspective-guided conversation + mind map | What you see by default; the current development version |
+| `v1.1` | v1.1 — ArchiDocGen-style adaptive orchestration (waves + 3-stage writer) | The prior version; switch with `git checkout v1.1` |
+
+Both are runnable via `--mode v2` (default) / `--mode v1.1` / `--mode v1`.
+
 ---
 
 ## Motivation
